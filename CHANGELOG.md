@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A message nested deeper than the 100 levels `JSON.parse` reads no longer hangs the session.** The transport took it for an unfinished line, so a permission request that deep was never answered. It now raises `CLIJSONDecodeError` at once. The error shows nothing of the message.
 
 ### Changed
-- `CLIInstaller::PINNED_CLI_VERSION` moves from 2.1.311 to **2.1.341**, following the CLI the Python SDK bundles. `CLIInstaller.install_pinned` installs it. See the [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
+- `CLIInstaller::PINNED_CLI_VERSION` moves from 2.1.311 to **2.1.358**, following the CLI the Python SDK bundles. `CLIInstaller.install_pinned` installs it. See the [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
 
 ## [1.4.3] - 2026-10-28
 
