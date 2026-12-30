@@ -8,6 +8,7 @@ require_relative 'errors'
 require_relative 'version'
 require_relative 'command_builder'
 require_relative 'cli_installer'
+require_relative 'cli_json'
 
 module ClaudeAgentSDK
   # Subprocess transport using Claude Code CLI
@@ -861,6 +862,8 @@ module ClaudeAgentSDK
       raise CLIConnectionError, 'Not connected' unless @process && @stdout
 
       json_buffer = ''
+      # Whether the next chunk is the start of a line.
+      at_line_start = true
       # True only when stdout reached EOF on its own. When the loop is cut
       # short by close() (IOError) a partial trailing frame is expected and
       # is not reported.
@@ -876,7 +879,7 @@ module ClaudeAgentSDK
         # limit rather than splitting a multibyte char. Without the limit,
         # an oversized line was fully allocated BEFORE the 1MB cap could
         # fire — unbounded memory on hostile/buggy stdout.
-        @stdout.each_line("\n", @max_buffer_size + 1) do |line|
+        @stdout.each_line("\n", @max_buffer_size + 1) do |line| # rubocop:disable Metrics/BlockLength -- see the method's
           # stdout is UTF-8-tagged but the CLI can emit invalid bytes (echoed
           # binary/latin-1 output). strip/lstrip below raise on invalid
           # encoding, which would abort the whole stream and drop buffered
@@ -893,6 +896,17 @@ module ClaudeAgentSDK
           # behavior); a truncated line-initial chunk keeps its tail; a
           # continuation chunk keeps its head and only drops the newline.
           ends_line = line.end_with?("\n")
+          starts_line = at_line_start
+          at_line_start = ends_line
+
+          # What is buffered was a line that does not parse, not the start of
+          # this message. Without this every later line was appended to it, and
+          # nothing after it was read, the result included.
+          if starts_line && !json_buffer.empty? && whole_message?(line)
+            warn "Claude SDK: skipped CLI output that is not valid JSON (#{json_buffer.bytesize} bytes)"
+            json_buffer = ''
+          end
+
           if json_buffer.empty?
             chunk = ends_line ? line.strip : line.lstrip
             next if chunk.empty?
@@ -920,7 +934,7 @@ module ClaudeAgentSDK
           end
 
           begin
-            data = JSON.parse(json_buffer, symbolize_names: true)
+            data = CLIJSON.parse(json_buffer, symbolize_names: true)
             json_buffer = ''
             yield data
           rescue JSON::ParserError
@@ -1081,6 +1095,17 @@ module ClaudeAgentSDK
     end
 
     private
+
+    # Whether +line+ is a message by itself, and so not the next line of a
+    # pretty-printed one, whose continuation lines are indented.
+    def whole_message?(line)
+      return false unless line.start_with?('{')
+
+      CLIJSON.parse(line)
+      true
+    rescue JSON::ParserError
+      false
+    end
 
     # Settle the CLI on ONE absolute path, used for the version probe and for
     # the spawn alike. The probe runs in this process's working directory,

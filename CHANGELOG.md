@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Half of an emoji in the CLI's output no longer hangs the session.** When an MCP server cuts its text in the middle of an emoji, or the model types such a half in a tool call, the CLI writes it to stdout as a lone surrogate escape (`\ud83d`). Ruby's JSON parser refuses a first half. The transport then took the line for the start of a longer message and added every later line to it, so nothing after it was read: the permission request was never answered and the `ResultMessage` never came. A second half (`\ude00`) was read, by json 2.x, as a String that is not valid UTF-8. Each half is now read as U+FFFD (`�`), which is also what the CLI writes in its transcript. Python's parser accepts such halves, so the Python SDK does not have this bug.
+- **One line of CLI output that is not valid JSON no longer costs the messages after it.** The transport drops that line when the next whole message arrives, and warns with its size, never its text. A line without a message after it still raises `CLIJSONDecodeError` at the end of the stream, and messages printed over several lines are still put together.
+
 ### Changed
 - `CLIInstaller::PINNED_CLI_VERSION` moves from 2.1.311 to **2.1.341**, following the CLI the Python SDK bundles. `CLIInstaller.install_pinned` installs it. See the [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
 

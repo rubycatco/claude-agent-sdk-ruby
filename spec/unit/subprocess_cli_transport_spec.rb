@@ -1184,6 +1184,73 @@ RSpec.describe ClaudeAgentSDK::SubprocessCLITransport do
     end
   end
 
+  describe '#read_messages — a line that JSON.parse cannot read' do
+    let(:options) { ClaudeAgentSDK::ClaudeAgentOptions.new(cli_path: '/usr/bin/claude', max_buffer_size: 1024) }
+    let(:transport) { described_class.new('hi', options) }
+    let(:result) { %({"type":"result","subtype":"success"}\n) }
+    # Deeper than JSON.parse goes (100 levels): valid JSON that it refuses.
+    let(:unreadable) { %({"type":"assistant","secret":#{'[' * 101}#{']' * 101}}\n) }
+
+    before { allow(transport).to receive(:warn) }
+
+    def read(stdout)
+      status = instance_double(Process::Status, exitstatus: 0, signaled?: false)
+      transport.instance_variable_set(:@stdout, StringIO.new(stdout))
+      transport.instance_variable_set(:@process, instance_double(Process::Waiter, alive?: false, value: status))
+      [].tap { |messages| transport.read_messages { |message| messages << message } }
+    end
+
+    { 'first' => '\ud83d', 'second' => '\ude00' }.each do |which, half|
+      it "reads a lone #{which} half of a surrogate pair as U+FFFD, and the lines after it" do
+        messages = read(%({"type":"user","text":"cut #{half}"}\n#{result}))
+
+        expect(messages).to eq([{ type: 'user', text: "cut \uFFFD" }, { type: 'result', subtype: 'success' }])
+        expect(messages.first[:text]).to be_valid_encoding
+        expect(transport).not_to have_received(:warn)
+      end
+    end
+
+    it 'skips the line, says how long it was but not what it held, and reads the ones after it' do
+      messages = read(%({"type":"system"}\n#{unreadable}{"type":"user"}\n#{result}))
+
+      expect(messages.map { |m| m[:type] }).to eq(%w[system user result])
+      expect(transport).to have_received(:warn).once
+      expect(transport).to have_received(:warn)
+        .with("Claude SDK: skipped CLI output that is not valid JSON (#{unreadable.chomp.bytesize} bytes)")
+    end
+
+    it 'reads a final message without a newline after such a line' do
+      expect(read(unreadable + result.chomp).map { |m| m[:type] }).to eq(['result'])
+    end
+
+    it 'does not count such a line towards the size of the next message' do
+      long = %({"type":"user","text":"#{'a' * 900}"}\n)
+
+      expect(read(unreadable + long + result).map { |m| m[:type] }).to eq(%w[user result])
+    end
+
+    it 'still raises when such a line is the last one, so that a lost result does not look like success' do
+      expect { read(unreadable) }.to raise_error(ClaudeAgentSDK::CLIJSONDecodeError)
+    end
+
+    it 'keeps the lines of a pretty-printed message together, objects inside it included' do
+      message = { type: 'user', content: [{ type: 'text' }, {}] }
+
+      expect(read("#{JSON.pretty_generate(message)}\n#{result}").first).to eq(message)
+      expect(read(%({"content":[\n  {"type":"text"},\n  {}\n],"type":"user"}\n#{result})).first).to eq(message)
+      expect(transport).not_to have_received(:warn)
+    end
+
+    it 'does not take the middle of a line that is too long for a message' do
+      # The leading spaces keep the first read under the limit once they are
+      # stripped, and the second one starts at the inner `{`, valid by itself.
+      start = '    {"text":"'
+      line = %(#{start}#{'a' * (1025 - start.bytesize)}{"type":"result"}\n)
+
+      expect { read(line) }.to raise_error(ClaudeAgentSDK::CLIJSONDecodeError, /maximum buffer size/)
+    end
+  end
+
   describe '#read_messages — invalid UTF-8 robustness' do
     let(:options) { ClaudeAgentSDK::ClaudeAgentOptions.new(cli_path: '/usr/bin/claude') }
     let(:transport) { described_class.new('hi', options) }
