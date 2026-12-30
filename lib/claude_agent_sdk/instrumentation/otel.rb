@@ -42,6 +42,15 @@ module ClaudeAgentSDK
       TRACER_NAME = 'claude_agent_sdk'
       MAX_ATTRIBUTE_LENGTH = 4096
 
+      # The session span carries the cost of the whole turn, as the CLI priced
+      # it. Langfuse adds up the cost of every observation in a trace, and
+      # works one out from tokens and model for each generation that states
+      # none, which counted the turn a second time. A stated cost of zero
+      # keeps it from doing that. The other way round (cost on the generations
+      # only) would be too low: they know just the first few output tokens.
+      GENERATION_COST_DETAILS = '{"total":0}'
+      private_constant :GENERATION_COST_DETAILS
+
       def initialize(tracer_name: TRACER_NAME, **default_attributes)
         require 'opentelemetry'
         @tracer = OpenTelemetry.tracer_provider.tracer(
@@ -244,6 +253,7 @@ module ClaudeAgentSDK
         attrs = {
           'openinference.span.kind' => 'LLM',
           'langfuse.observation.type' => 'generation',
+          'langfuse.observation.cost_details' => GENERATION_COST_DETAILS,
           'gen_ai.response.model' => message.model,
           'llm.model_name' => message.model,
           'gen_ai.completion' => truncate(combined_text),
@@ -329,11 +339,33 @@ module ClaudeAgentSDK
         reset_session_buffers
       end
 
-      # Results carry cumulative cost, but each init/result pair gets its
-      # own span. Keep this baseline across trace resets, not across close.
-      # /clear changes the session ID; a decreasing counter also starts a
-      # new baseline. Missing costs leave the last known total intact.
+      # Each init/result pair gets its own span, but total_cost_usd is the
+      # session's running total, and a resumed or forked session starts from
+      # the spend it continues. The CLI's own count of what it spent since its
+      # previous result is therefore used whenever it sends one.
       def cost_since_last_result(message)
+        increase = total_cost_increase(message)
+        reported_cost(message.model_usage_since_last_result) || increase
+      end
+
+      # nil when the CLI did not send the field (2.1.303 does not) or sent
+      # something without a readable cost. An empty Hash is a cost of zero.
+      def reported_cost(model_usage)
+        return unless model_usage.is_a?(Hash)
+
+        costs = model_usage.each_value.map { |usage| usage_value(usage, :costUSD) if usage.is_a?(Hash) }
+        costs.sum(0.0) if costs.all?(Numeric)
+      end
+
+      # The fallback for a CLI without that field: how much the running total
+      # grew since the last result this observer saw. The first result counts
+      # in full, resumed spend included, because nothing in the stream says
+      # how much of it is old.
+      #
+      # Keep this baseline across trace resets, not across close. /clear
+      # changes the session ID; a decreasing counter also starts a new
+      # baseline. Missing costs leave the last known total intact.
+      def total_cost_increase(message)
         total = message.total_cost_usd
         return if total.nil?
 

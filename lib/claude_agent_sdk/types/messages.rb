@@ -475,6 +475,14 @@ module ClaudeAgentSDK
     # may differ from the raw model-string key for provider-specific
     # ids/aliases) and provider ('firstParty', 'bedrock', 'vertex', ...).
     #
+    # model_usage and total_cost_usd are running totals of the session, and
+    # a resumed or forked session starts from the spend it continues.
+    # model_usage_since_last_result has the shape of model_usage, but counts
+    # only what this CLI process spent since its previous result (or since it
+    # started), so its costUSD values add up to the cost of the turn. An empty
+    # Hash means that nothing was spent; nil, that the CLI did not send the
+    # field (2.1.303 does not, 2.1.311 does).
+    #
     # terminal_reason says why the query loop ended ("completed",
     # "max_turns", "aborted_streaming", ...). "aborted_streaming" /
     # "aborted_tools" mean the turn was cancelled via Client#interrupt (an
@@ -484,7 +492,8 @@ module ClaudeAgentSDK
     attr_accessor :subtype, :duration_ms, :duration_api_ms, :is_error,
                   :num_turns, :session_id, :stop_reason, :total_cost_usd, :usage,
                   :result, :structured_output,
-                  :model_usage,        # Hash of { model_name => usage_data }, see above
+                  :model_usage, # Hash of { model_name => usage_data }, see above
+                  :model_usage_since_last_result, # the same for this turn only, see above
                   :permission_denials, # Array of { tool_name:, tool_use_id:, tool_input: }
                   :errors,             # Array of error strings (present on error subtypes)
                   :uuid,

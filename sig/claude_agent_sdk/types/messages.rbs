@@ -467,6 +467,10 @@ module ClaudeAgentSDK
     # { model_name(Symbol) => usage wire_hash (camelCase keys) }.
     attr_accessor model_usage: Hash[Symbol, wire_hash]?
 
+    # The shape of model_usage, counting only what this CLI process spent since
+    # its previous result. {} = nothing spent; nil = not sent by the CLI.
+    attr_accessor model_usage_since_last_result: Hash[Symbol, wire_hash]?
+
     # { tool_name:, tool_use_id:, tool_input: } wire_hashes.
     attr_accessor permission_denials: Array[wire_hash]?
 

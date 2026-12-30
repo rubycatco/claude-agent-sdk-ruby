@@ -855,6 +855,17 @@ RSpec.describe ClaudeAgentSDK::MessageParser do
         expect(msg.structured_output).to eq({ name: 'John', age: 30, active: true })
       end
 
+      it 'keeps model_usage_since_last_result as sent, and tells an empty one from a missing one' do
+        frame = { type: 'result', subtype: 'success', duration_ms: 1, duration_api_ms: 1, is_error: false,
+                  num_turns: 1, session_id: 'test' }
+        usage = { 'claude-sonnet': { inputTokens: 1000, outputTokens: 100, costUSD: 0.006 } }
+
+        read = [{ model_usage_since_last_result: usage }, { model_usage_since_last_result: {} }, {}].map do |extra|
+          described_class.parse(frame.merge(extra)).model_usage_since_last_result
+        end
+        expect(read).to eq([usage, {}, nil])
+      end
+
       it 'parses model_usage, permission_denials, and errors',
          rbs_incompatible: 'parses a hand-built frame with a String model_usage key' do
         data = {

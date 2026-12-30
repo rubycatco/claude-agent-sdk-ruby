@@ -775,12 +775,29 @@ RSpec.describe ClaudeAgentSDK::Instrumentation::OTelObserver do
       )
     end
 
-    def result_message(result: nil, total_cost_usd: 0.0, session_id: 'sess-1')
+    def result_message(result: nil, total_cost_usd: 0.0, session_id: 'sess-1', since_last_result: nil)
       ClaudeAgentSDK::ResultMessage.new(
         subtype: 'success', duration_ms: 1, duration_api_ms: 1, is_error: false,
         num_turns: 1, session_id: session_id, total_cost_usd: total_cost_usd,
+        model_usage_since_last_result: since_last_result,
         usage: { input_tokens: 1, output_tokens: 1 }, result: result
       )
+    end
+
+    # One entry per model, as the CLI sends it.
+    def spent(*costs)
+      costs.each_with_index.to_h { |cost, i| [:"claude-model-#{i}", { inputTokens: 1, outputTokens: 1, costUSD: cost }] }
+    end
+
+    def run_turn(target, **result)
+      target.on_message(init_message)
+      target.on_message(result_message(**result))
+    end
+
+    def session_costs
+      costs = session_spans.map { |span| span.attributes.values_at('gen_ai.usage.cost', 'llm.cost.total') }
+      expect(costs).to all(satisfy { |gen_ai, llm| gen_ai == llm })
+      costs.map(&:first)
     end
 
     def assistant_with(text: nil, tool_id: nil)
@@ -798,6 +815,69 @@ RSpec.describe ClaudeAgentSDK::Instrumentation::OTelObserver do
 
     def session_spans
       created_spans.select { |s| s.name == 'claude_agent.session' }
+    end
+
+    # Costs of issue #194: a new session, the same one resumed, a fork of it.
+    [true, false].each do |fresh|
+      it "records each turn's own cost after a resume and a fork, with #{fresh ? 'a new observer per turn' : 'one observer'}" do
+        [['a', 0.0036, 0.0036], ['a', 0.0046, 0.001], ['b', 0.0048, 0.0002]].each do |session, total, cost|
+          run_turn(fresh ? described_class.new : observer,
+                   session_id: session, total_cost_usd: total, since_last_result: spent(cost))
+        end
+
+        expect(session_costs).to eq([0.0036, 0.001, 0.0002])
+      end
+    end
+
+    it 'adds up the cost of every model a turn used' do
+      run_turn(observer, total_cost_usd: 5.0, since_last_result: spent(0.25, 0.5))
+
+      expect(session_costs).to eq([0.75])
+    end
+
+    it 'records a cost of zero when the CLI reports that a turn spent nothing' do
+      run_turn(observer, total_cost_usd: 5.0, since_last_result: {})
+
+      expect(session_costs).to eq([0.0])
+    end
+
+    it 'records the reported cost when the result has no running total' do
+      run_turn(observer, total_cost_usd: nil, since_last_result: spent(0.25))
+
+      expect(session_costs).to eq([0.25])
+    end
+
+    it 'measures a result without the field from the running total of the one before' do
+      run_turn(observer, total_cost_usd: 5.0, since_last_result: spent(0.25))
+      run_turn(observer, total_cost_usd: 5.5)
+
+      expect(session_costs).to eq([0.25, 0.5])
+    end
+
+    it 'falls back to the running total when the field has no readable cost',
+       rbs_incompatible: 'passes malformed model_usage_since_last_result values' do
+      [[], 'free', { m: nil }, { m: {} }, { m: { costUSD: '1' } }, { m: { costUSD: 1 }, n: {} }].each do |malformed|
+        run_turn(described_class.new, total_cost_usd: 0.5, since_last_result: malformed)
+      end
+
+      expect(session_costs).to eq([0.5] * 6)
+    end
+
+    it 'reads String keys, as in a session transcript',
+       rbs_incompatible: 'builds a ResultMessage with a String-keyed usage Hash' do
+      run_turn(observer, total_cost_usd: 5.0, since_last_result: { 'claude-model' => { 'costUSD' => 0.25 } })
+
+      expect(session_costs).to eq([0.25])
+    end
+
+    it 'states a cost of zero on every generation span, so that Langfuse does not price it too' do
+      observer.on_message(init_message)
+      2.times { observer.on_message(assistant_with(text: 'hi')) }
+
+      details = created_spans.select { |s| s.name == 'claude_agent.generation' }
+                             .map { |s| s.attributes['langfuse.observation.cost_details'] }
+      expect(details).to eq(['{"total":0}'] * 2)
+      expect(session_spans.first.attributes).not_to have_key('langfuse.observation.cost_details')
     end
 
     it 'records only each increment of the cumulative cost across turns, including a zero-cost turn' do
