@@ -9,7 +9,7 @@ depends on where the data came from. One rule covers every case:
 
 | Source | Key form | Examples |
 |--------|----------|----------|
-| The CLI's live stream-JSON, passed through as-is | **Symbols**, spelled exactly as on the wire | `UserMessage#origin`, `ResultMessage#origin`, `AssistantMessage#usage`, `ResultMessage#usage`, `ResultMessage#model_usage`, `ResultMessage#structured_output`, `UserMessage#tool_use_result`, `SystemMessage#data`, hook `tool_input`, the `can_use_tool` `input`, SDK MCP tool and prompt `args`, `Client#mcp_status`, `Client#context_usage` |
+| The CLI's live stream-JSON, passed through as-is | **Symbols**, spelled exactly as on the wire | `UserMessage#origin`, `ResultMessage#origin`, `AssistantMessage#usage`, `ResultMessage#usage`, `ResultMessage#model_usage`, `ResultMessage#model_usage_since_last_result`, `ResultMessage#structured_output`, `UserMessage#tool_use_result`, `SystemMessage#data`, hook `tool_input`, the `can_use_tool` `input`, SDK MCP tool and prompt `args`, `Client#mcp_status`, `Client#context_usage` |
 | Transcripts read from disk or a `SessionStore` | **Strings**, spelled as in the JSONL | `SessionMessage#message`, `get_subagent_metadata`, `SessionStore` keys and entries, `fold_session_summary` input and output |
 
 "As on the wire" means the SDK does not rewrite key names. Structures the CLI
@@ -251,6 +251,7 @@ class ResultMessage
                 :result,             # String | nil (final text result)
                 :structured_output,  # Hash | nil (when using output_format)
                 :model_usage,        # Hash | nil — { model_name => usage Hash } (see below)
+                :model_usage_since_last_result, # Hash | nil, the same for this turn only (see below)
                 :permission_denials, # Array | nil
                 :errors,             # Array<String> | nil (present on error subtypes)
                 :uuid,               # String | nil
@@ -281,6 +282,17 @@ keys are camelCase Symbols (the TypeScript/Python SDKs' `ModelUsage` shape): `in
 optional `canonicalModel` (canonical id used for the pricing lookup, which can
 differ from the raw model-string key for provider-specific ids/aliases) and
 `provider` (`'firstParty'`, `'bedrock'`, `'vertex'`, ...).
+
+`total_cost_usd` and `model_usage` are running totals of the session, and a
+resumed or forked session starts from the spend it continues. For what one turn
+cost, use `model_usage_since_last_result`: it has the shape of `model_usage`,
+but counts only what this CLI process spent since its previous result, or since
+it started. `{}` means that nothing was spent, `nil` that the CLI did not send
+the field (2.1.303 does not, 2.1.311 does):
+
+```ruby
+turn_cost = result.model_usage_since_last_result&.sum(0.0) { |_model, u| u[:costUSD] }
+```
 
 ## Message Origin
 

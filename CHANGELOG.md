@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`ResultMessage#model_usage_since_last_result`**: usage and cost for each model since the previous result of this CLI process, or since it started. Its `costUSD` values add up to the cost of the turn. `total_cost_usd` and `model_usage` are the session's running totals, and a resumed or forked session starts from the spend it continues. `{}` means that nothing was spent, `nil` that the CLI did not send the field (2.1.303 does not, 2.1.311 does). See [`docs/types.md`](docs/types.md#resultmessage).
+
+### Fixed
+- **`OTelObserver` no longer records a session's running total as the cost of one turn** (issue #194). With a new observer for each query (the documented factory form), every turn of a resumed session reported all that the session had spent so far, and the first turn of a fork reported its parent's spend with either form. `gen_ai.usage.cost` and `llm.cost.total` are now taken from `model_usage_since_last_result`. With a CLI that does not send it, the first result after a resume or a fork still includes the earlier spend: update the CLI.
+- **Langfuse no longer counts the cost of a turn twice** (issue #194). It added its own price for each `claude_agent.generation` span to the cost on the session span. The generation spans now state a cost of zero (`langfuse.observation.cost_details`), so the cost of a trace in Langfuse is the CLI's figure, shown on the `claude_agent.session` observation. Expect lower totals from this version on. Traces already in Langfuse do not change.
+
 ## [1.4.4] - 2026-12-30
 
 ### Fixed
