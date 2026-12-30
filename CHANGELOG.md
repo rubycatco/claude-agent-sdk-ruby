@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-30
+
 ### Added
 - **`ResultMessage#model_usage_since_last_result`**: usage and cost for each model since the previous result of this CLI process, or since it started. Its `costUSD` values add up to the cost of the turn. `total_cost_usd` and `model_usage` are the session's running totals, and a resumed or forked session starts from the spend it continues. `{}` means that nothing was spent, `nil` that the CLI did not send the field (2.1.303 does not, 2.1.311 does). See [`docs/types.md`](docs/types.md#resultmessage).
+
+### Changed
+- `CLIInstaller::PINNED_CLI_VERSION` moves from 2.1.341 to **2.1.358**, following the CLI the Python SDK bundles. `CLIInstaller.install_pinned` installs it. See the [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
 
 ### Fixed
 - **`OTelObserver` no longer records a session's running total as the cost of one turn** (issue #194). With a new observer for each query (the documented factory form), every turn of a resumed session reported all that the session had spent so far, and the first turn of a fork reported its parent's spend with either form. `gen_ai.usage.cost` and `llm.cost.total` are now taken from `model_usage_since_last_result`. With a CLI that does not send it, the first result after a resume or a fork still includes the earlier spend: update the CLI.
@@ -22,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A message nested deeper than the 100 levels `JSON.parse` reads no longer hangs the session.** The transport took it for an unfinished line, so a permission request that deep was never answered. It now raises `CLIJSONDecodeError` at once. The error shows nothing of the message.
 
 ### Changed
-- `CLIInstaller::PINNED_CLI_VERSION` moves from 2.1.311 to **2.1.358**, following the CLI the Python SDK bundles. `CLIInstaller.install_pinned` installs it. See the [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
+- `CLIInstaller::PINNED_CLI_VERSION` moves from 2.1.311 to **2.1.341**, following the CLI the Python SDK bundles. `CLIInstaller.install_pinned` installs it. See the [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
 
 ## [1.4.3] - 2026-10-28
 
