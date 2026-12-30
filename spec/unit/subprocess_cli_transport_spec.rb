@@ -1193,10 +1193,14 @@ RSpec.describe ClaudeAgentSDK::SubprocessCLITransport do
 
     before { allow(transport).to receive(:warn) }
 
-    def read(stdout)
+    def wire(stdout)
       status = instance_double(Process::Status, exitstatus: 0, signaled?: false)
-      transport.instance_variable_set(:@stdout, StringIO.new(stdout))
+      transport.instance_variable_set(:@stdout, stdout)
       transport.instance_variable_set(:@process, instance_double(Process::Waiter, alive?: false, value: status))
+    end
+
+    def read(stdout)
+      wire(StringIO.new(stdout))
       [].tap { |messages| transport.read_messages { |message| messages << message } }
     end
 
@@ -1208,6 +1212,26 @@ RSpec.describe ClaudeAgentSDK::SubprocessCLITransport do
         expect(messages.first[:text]).to be_valid_encoding
         expect(transport).not_to have_received(:warn)
       end
+    end
+
+    # Both keys become U+FFFD. Delivering one would ask for less than the tool
+    # does; skipping the request would leave the CLI waiting for its answer.
+    it 'raises at once for a permission request with two keys that differ only in a lone surrogate' do
+      request = %({"type":"control_request","request_id":"1","request":{"subtype":"can_use_tool","tool_name":"T",) +
+                %("input":{"\\ud83d":"SECRET","\uFFFD":"b"}}}\n)
+      messages = []
+      stdout = StringIO.new(%({"type":"system"}\n#{request}#{result}))
+      wire(stdout)
+
+      expect { transport.read_messages { |message| messages << message } }
+        .to raise_error(ClaudeAgentSDK::CLIJSONDecodeError) { |error| expect(error.full_message).not_to include('SECRET') }
+      expect(messages).to eq([{ type: 'system' }])
+      expect(stdout.read).to eq(result) # not one line more was read
+    end
+
+    it 'raises for such a request after a line that JSON.parse cannot read too' do
+      expect { read(%(#{unreadable}{"input":{"\\ud83d":"a","\uFFFD":"b"}}\n#{result})) }
+        .to raise_error(ClaudeAgentSDK::CLIJSONDecodeError, /two keys/)
     end
 
     it 'skips the line, says how long it was but not what it held, and reads the ones after it' do

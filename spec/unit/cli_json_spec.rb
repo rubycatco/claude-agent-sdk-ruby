@@ -40,6 +40,40 @@ RSpec.describe ClaudeAgentSDK::CLIJSON do
     end
   end
 
+  describe 'a lone surrogate in a key' do
+    it 'becomes U+FFFD when the key stays different from the others' do
+      text = '{"\ud83d":{"\ud83d":1,"\ud83dx":[{"\ude00":2}]},"":3,"a\\"\ud83d":4}'
+
+      expect(described_class.parse(text))
+        .to eq("\uFFFD" => { "\uFFFD" => 1, "\uFFFDx" => [{ "\uFFFD" => 2 }] }, '' => 3, "a\"\uFFFD" => 4)
+    end
+
+    {
+      'the character itself' => %({"\\ud83d":"SECRET","\uFFFD":"b"}), 'another half' => '{"\ud83d":"SECRET","\ud83e":"b"}',
+      'a key of a nested object' => '[{"a":{"\ud83dKEY":"SECRET","\ude00KEY" : "b"}}]'
+    }.each do |which, text|
+      [{}, { symbolize_names: true }].each do |options|
+        it "is an error that shows no input when it becomes the same as #{which} (#{options})" do
+          error = nil
+          expect do
+            described_class.parse(text, **options)
+          rescue ClaudeAgentSDK::CLIJSONDecodeError => e
+            error = e
+          end.not_to output.to_stderr
+
+          expect(error&.message).to include('two keys')
+          expect([error.message, error.line, error.original_error.message].join).not_to match(/SECRET|KEY/)
+        end
+      end
+    end
+
+    it 'does not take a value for a key' do
+      text = '{"a":["\ud83d",":",":x","\\":","\":"],"b" :"{\"c\":1}"}'
+
+      expect(described_class.parse(text)).to eq('a' => ["\uFFFD", ':', ':x', '":', '":'], 'b' => '{"c":1}')
+    end
+  end
+
   it 'raises JSON::ParserError for text that is not JSON' do
     ['{"text":"\ud83d"', '{"text":', "\xFF"].each do |text|
       expect { described_class.parse(text) }.to raise_error(JSON::ParserError)
