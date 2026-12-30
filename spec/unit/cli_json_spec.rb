@@ -74,6 +74,19 @@ RSpec.describe ClaudeAgentSDK::CLIJSON do
     end
   end
 
+  # A NestingError is a ParserError, which a reader takes for an unfinished line.
+  { 'whole text' => 'KEY', 'text with a lone surrogate' => '\ud83dKEY' }.each do |which, key|
+    it "raises an error that is no ParserError and shows no input for #{which} nested too deep" do
+      deep = ->(levels) { %({"#{key}":"SECRET","x":#{'[' * (levels - 1)}0#{']' * (levels - 1)}}) }
+
+      expect(described_class.parse(deep.call(100)).size).to eq(2)
+      expect { described_class.parse(deep.call(101)) }
+        .to raise_error(ClaudeAgentSDK::CLIJSONDecodeError, /nested too deep/) { |error|
+          expect([error.full_message, error.line, error.original_error.full_message].join).not_to match(/SECRET|KEY/)
+        }
+    end
+  end
+
   it 'raises JSON::ParserError for text that is not JSON' do
     ['{"text":"\ud83d"', '{"text":', "\xFF"].each do |text|
       expect { described_class.parse(text) }.to raise_error(JSON::ParserError)

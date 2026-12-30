@@ -1188,8 +1188,7 @@ RSpec.describe ClaudeAgentSDK::SubprocessCLITransport do
     let(:options) { ClaudeAgentSDK::ClaudeAgentOptions.new(cli_path: '/usr/bin/claude', max_buffer_size: 1024) }
     let(:transport) { described_class.new('hi', options) }
     let(:result) { %({"type":"result","subtype":"success"}\n) }
-    # Deeper than JSON.parse goes (100 levels): valid JSON that it refuses.
-    let(:unreadable) { %({"type":"assistant","secret":#{'[' * 101}#{']' * 101}}\n) }
+    let(:unreadable) { %({"type":"assistant","secret":undefined}\n) }
 
     before { allow(transport).to receive(:warn) }
 
@@ -1214,24 +1213,35 @@ RSpec.describe ClaudeAgentSDK::SubprocessCLITransport do
       end
     end
 
-    # Both keys become U+FFFD. Delivering one would ask for less than the tool
-    # does; skipping the request would leave the CLI waiting for its answer.
-    it 'raises at once for a permission request with two keys that differ only in a lone surrogate' do
-      request = %({"type":"control_request","request_id":"1","request":{"subtype":"can_use_tool","tool_name":"T",) +
-                %("input":{"\\ud83d":"SECRET","\uFFFD":"b"}}}\n)
-      messages = []
-      stdout = StringIO.new(%({"type":"system"}\n#{request}#{result}))
-      wire(stdout)
+    # Skipping such a request would leave the CLI waiting for its answer. And of
+    # two keys that both become U+FFFD only one could be delivered, so the
+    # callback would be asked for less than the tool does.
+    {
+      'with two keys that differ only in a lone surrogate' => [%("\\ud83d":"SECRET","\uFFFD":"b"), /two keys/],
+      'nested deeper than JSON.parse goes' => [%("a":"SECRET","b":#{'[' * 101}0#{']' * 101}), /nested too deep/]
+    }.each do |which, (input, reason)|
+      context "with a permission request #{which}" do
+        let(:request) do
+          %({"type":"control_request","request_id":"1","request":{"subtype":"can_use_tool","input":{#{input}}}}\n)
+        end
 
-      expect { transport.read_messages { |message| messages << message } }
-        .to raise_error(ClaudeAgentSDK::CLIJSONDecodeError) { |error| expect(error.full_message).not_to include('SECRET') }
-      expect(messages).to eq([{ type: 'system' }])
-      expect(stdout.read).to eq(result) # not one line more was read
-    end
+        it 'raises at once' do
+          messages = []
+          stdout = StringIO.new(%({"type":"system"}\n#{request}#{result}))
+          wire(stdout)
 
-    it 'raises for such a request after a line that JSON.parse cannot read too' do
-      expect { read(%(#{unreadable}{"input":{"\\ud83d":"a","\uFFFD":"b"}}\n#{result})) }
-        .to raise_error(ClaudeAgentSDK::CLIJSONDecodeError, /two keys/)
+          expect { transport.read_messages { |message| messages << message } }
+            .to raise_error(ClaudeAgentSDK::CLIJSONDecodeError, reason) { |error|
+              expect(error.full_message).not_to include('SECRET')
+            }
+          expect(messages).to eq([{ type: 'system' }])
+          expect(stdout.read).to eq(result) # not one line more was read
+        end
+
+        it 'raises after a line that is not valid JSON too' do
+          expect { read(unreadable + request + result) }.to raise_error(ClaudeAgentSDK::CLIJSONDecodeError, reason)
+        end
+      end
     end
 
     it 'skips the line, says how long it was but not what it held, and reads the ones after it' do

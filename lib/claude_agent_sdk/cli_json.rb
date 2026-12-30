@@ -18,6 +18,10 @@ module ClaudeAgentSDK
   # would show a permission callback less than the tool is asked to do, so such a
   # document is an error.
   #
+  # So is one nested deeper than JSON.parse goes (100 levels). Its NestingError is
+  # a ParserError, which a reader takes for an unfinished line, and the CLI would
+  # wait for its answer for ever.
+  #
   # @api private
   module CLIJSON
     SURROGATE = /\\u[dD][89a-fA-F]/
@@ -32,7 +36,8 @@ module ClaudeAgentSDK
     # @param text [String] one JSON document, UTF-8 whatever its encoding tag;
     #   the keywords go to JSON.parse
     # @raise [JSON::ParserError] when it is not valid JSON
-    # @raise [CLIJSONDecodeError] when two keys differ only in their halves
+    # @raise [CLIJSONDecodeError] when two keys differ only in their halves, or
+    #   when it is nested too deep; shows nothing of the text
     def self.parse(text, **)
       bytes = text.b # a regexp raises on a String with invalid bytes
       return JSON.parse(text, **) unless bytes.match?(SURROGATE)
@@ -50,6 +55,8 @@ module ClaudeAgentSDK
         'two keys of an object differ only in a lone surrogate (half an emoji)',
         StandardError.new("A message of #{bytes.bytesize} bytes cannot be read without losing one of them")
       )
+    rescue JSON::NestingError => e # "nesting of 101 is too deep"
+      raise CLIJSONDecodeError.new('the message is nested too deep', e)
     end
 
     def self.count_pairs(data)
